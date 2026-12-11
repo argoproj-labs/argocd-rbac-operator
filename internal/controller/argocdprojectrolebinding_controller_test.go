@@ -27,6 +27,8 @@ import (
 	corev1 "k8s.io/api/core/v1"
 	"k8s.io/apimachinery/pkg/types"
 	"sigs.k8s.io/controller-runtime/pkg/client"
+	"sigs.k8s.io/controller-runtime/pkg/client/fake"
+	"sigs.k8s.io/controller-runtime/pkg/client/interceptor"
 	logf "sigs.k8s.io/controller-runtime/pkg/log"
 	"sigs.k8s.io/controller-runtime/pkg/reconcile"
 
@@ -79,6 +81,53 @@ func TestArgoCDProjectRoleBindingReconciler_Reconcile(t *testing.T) {
 
 	wantProjectRole := makeTestProjectRole(addProjectRoleBinding(argocdProjectRoleBinding.Name))
 	assert.Equal(t, wantProjectRole.Status.ArgoCDProjectRoleBindingRef, projectRole.Status.ArgoCDProjectRoleBindingRef)
+}
+
+// A reconcile that changes nothing, such as the periodic requeue, must not write the status.
+func TestArgoCDProjectRoleBindingReconciler_NoStatusWriteWhenUnchanged(t *testing.T) {
+	logf.SetLogger(ZapLogger(true))
+	argocdProjectRoleBinding := makeTestProjectRoleBinding(addFinalizerProjectRoleBinding())
+	argocdProjectRole := makeTestProjectRole()
+
+	scheme := makeTestReconcilerScheme(rbacoperatorv1alpha1.AddToScheme, addArgoCDPkgToScheme())
+	statusWrites := 0
+	client := fake.NewClientBuilder().
+		WithScheme(scheme).
+		WithObjects(argocdProjectRoleBinding).
+		WithStatusSubresource(argocdProjectRoleBinding, argocdProjectRole).
+		WithInterceptorFuncs(interceptor.Funcs{SubResourceUpdate: func(ctx context.Context, c client.Client, subResource string, obj client.Object, opts ...client.SubResourceUpdateOption) error {
+			if _, ok := obj.(*rbacoperatorv1alpha1.ArgoCDProjectRoleBinding); ok {
+				statusWrites++
+			}
+			return c.SubResource(subResource).Update(ctx, obj, opts...)
+		}}).
+		Build()
+	reconciler := makeTestArgoCDProjectRoleBindingReconciler(client, scheme)
+
+	assert.NoError(t, reconciler.Create(context.TODO(), argocdProjectRole))
+	assert.NoError(t, reconciler.Create(context.TODO(), makeTestAppProject()))
+
+	req := reconcile.Request{
+		NamespacedName: types.NamespacedName{
+			Name:      argocdProjectRoleBinding.Name,
+			Namespace: argocdProjectRoleBinding.Namespace,
+		},
+	}
+
+	_, err := reconciler.Reconcile(context.TODO(), req)
+	assert.NoError(t, err)
+	assert.Equal(t, 2, statusWrites, "the first reconcile records the bound AppProject and the Synced condition")
+
+	statusWrites = 0
+	_, err = reconciler.Reconcile(context.TODO(), req)
+	assert.NoError(t, err)
+	assert.Equal(t, 0, statusWrites, "a reconcile that changes nothing wrote the status")
+
+	projectRoleBindingRes := &rbacoperatorv1alpha1.ArgoCDProjectRoleBinding{}
+	assert.NoError(t, reconciler.Get(context.TODO(), req.NamespacedName, projectRoleBindingRes))
+	assert.Equal(t, []string{testAppProjectName}, projectRoleBindingRes.Status.AppProjectsBound)
+	assert.Len(t, projectRoleBindingRes.Status.Conditions, 1)
+	assert.Equal(t, rbacoperatorv1alpha1.ReasonReconcileSuccess, projectRoleBindingRes.Status.Conditions[0].Reason)
 }
 
 func TestArgoCDProjectRoleBindingReconciler_AddFinalizer(t *testing.T) {
