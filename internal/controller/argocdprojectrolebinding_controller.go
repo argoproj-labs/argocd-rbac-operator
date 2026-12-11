@@ -116,6 +116,22 @@ func (r *ArgoCDProjectRoleBindingReconciler) Reconcile(ctx context.Context, req 
 		}
 	}
 
+	if err := validateProjectRoleAndBinding(&projectRole, &projectRoleBinding); err != nil {
+		r.Log.Error(err, "Refusing to write unsafe policies, removing role from AppProjects", "name", req.Name, "role", projectRoleName)
+		projectRoleBinding.SetConditions(rbacoperatorv1alpha1.ReconcileError(err))
+		if cleanupErr := r.removeRoleFromAllAppProjects(&projectRoleBinding, projectRoleName); cleanupErr != nil {
+			if updateErr := r.Status().Update(ctx, &projectRoleBinding); updateErr != nil {
+				r.Log.Error(updateErr, "Failed to update ArgoCDProjectRoleBinding status", "name", req.Name)
+			}
+			return ctrl.Result{}, fmt.Errorf("error when removing role with invalid spec from AppProjects: %w", cleanupErr)
+		}
+		if updateErr := r.Status().Update(ctx, &projectRoleBinding); updateErr != nil {
+			r.Log.Error(updateErr, "Failed to update ArgoCDProjectRoleBinding status", "name", req.Name)
+		}
+		// ArgoCDProjectRole changes do not trigger a reconcile of the binding, so check again periodically.
+		return ctrl.Result{RequeueAfter: time.Minute * 5}, nil
+	}
+
 	appProjectSubjectSet := makeAppProjectSubjectsSet(projectRoleBinding.Spec.Subjects)
 	for _, boundAppProject := range projectRoleBinding.Status.AppProjectsBound {
 		if _, exists := appProjectSubjectSet[boundAppProject]; !exists {
@@ -183,6 +199,41 @@ func (r *ArgoCDProjectRoleBindingReconciler) Reconcile(ctx context.Context, req 
 	}
 
 	return ctrl.Result{RequeueAfter: time.Minute * 5}, nil
+}
+
+func validateProjectRoleAndBinding(pr *rbacoperatorv1alpha1.ArgoCDProjectRole, prb *rbacoperatorv1alpha1.ArgoCDProjectRoleBinding) error {
+	if err := validateArgoCDProjectRole(pr); err != nil {
+		return err
+	}
+	return validateArgoCDProjectRoleBinding(prb)
+}
+
+// removeRoleFromAllAppProjects removes the role from every AppProject it is bound to or referenced by the binding.
+func (r *ArgoCDProjectRoleBindingReconciler) removeRoleFromAllAppProjects(prb *rbacoperatorv1alpha1.ArgoCDProjectRoleBinding, roleName string) error {
+	appProjectRefs := slices.Clone(prb.Status.AppProjectsBound)
+	for _, subject := range prb.Spec.Subjects {
+		if validatePolicyField("appProjectRef", subject.AppProjectRef) != nil {
+			continue
+		}
+		if !slices.Contains(appProjectRefs, subject.AppProjectRef) {
+			appProjectRefs = append(appProjectRefs, subject.AppProjectRef)
+		}
+	}
+	for _, appProjectRef := range appProjectRefs {
+		appProject := newAppProject(appProjectRef, prb.Namespace)
+		if err := FetchObject(r.Client, appProject.Namespace, appProject.Name, appProject); err != nil {
+			if errors.IsNotFound(err) {
+				prb.Status.AppProjectsBound = removeStringFromSlice(prb.Status.AppProjectsBound, appProjectRef)
+				continue
+			}
+			return err
+		}
+		if err := removeRoleFromAppProject(r.Client, appProject, roleName); err != nil {
+			return err
+		}
+		prb.Status.AppProjectsBound = removeStringFromSlice(prb.Status.AppProjectsBound, appProjectRef)
+	}
+	return nil
 }
 
 func makeAppProjectSubjectsSet(appProjectSubjects []rbacoperatorv1alpha1.AppProjectSubject) map[string][]string {

@@ -59,12 +59,17 @@ spec:
                     ArgoCDProjectRole.
                   properties:
                     appProjectRef:
-                      description: Reference to the AppProject the ArgoCDRole is bound
-                        to.
+                      description: |-
+                        Reference to the AppProject the ArgoCDRole is bound to.
+                        Must not contain commas, double quotes or control characters (including line breaks).
+                      pattern: ^[^,"\x00-\x1F\x7F-\x9F]*$
                       type: string
                     groups:
-                      description: List of groups the role will be granted to.
+                      description: |-
+                        List of groups the role will be granted to.
+                        Must not contain commas, double quotes or control characters (including line breaks).
                       items:
+                        pattern: ^[^,"\x00-\x1F\x7F-\x9F]*$
                         type: string
                       type: array
                   required:

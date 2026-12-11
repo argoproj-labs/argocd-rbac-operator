@@ -62,8 +62,10 @@ spec:
                       - role
                       type: string
                     name:
-                      description: Name of the subject. If Kind is "role", it shouldn't
-                        start with "role:"
+                      description: |-
+                        Name of the subject. If Kind is "role", it shouldn't start with "role:"
+                        Must not contain commas, double quotes or control characters (including line breaks).
+                      pattern: ^[^,"\x00-\x1F\x7F-\x9F]*$
                       type: string
                   required:
                   - kind

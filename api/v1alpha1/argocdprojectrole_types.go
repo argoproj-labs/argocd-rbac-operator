@@ -36,8 +36,12 @@ type ProjectRule struct {
 	// Target resource type.
 	Resource string `json:"resource"`
 	// Verbs define the operations that are being performed on the resource.
+	// Must not contain commas, double quotes or control characters (including line breaks).
+	// +kubebuilder:validation:items:Pattern=`^[^,"\x00-\x1F\x7F-\x9F]*$`
 	Verbs []string `json:"verbs"`
 	// List of resource's objects the permissions are granted for.
+	// Must not contain commas, double quotes or control characters (including line breaks).
+	// +kubebuilder:validation:items:Pattern=`^[^,"\x00-\x1F\x7F-\x9F]*$`
 	Objects []string `json:"objects"`
 }
 
