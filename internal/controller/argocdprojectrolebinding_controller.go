@@ -23,6 +23,7 @@ import (
 	"time"
 
 	"github.com/go-logr/logr"
+	"k8s.io/apimachinery/pkg/api/equality"
 	"k8s.io/apimachinery/pkg/api/errors"
 	"k8s.io/apimachinery/pkg/runtime"
 	ctrl "sigs.k8s.io/controller-runtime"
@@ -64,11 +65,13 @@ func (r *ArgoCDProjectRoleBindingReconciler) Reconcile(ctx context.Context, req 
 			return ctrl.Result{}, err
 		}
 	}
+	var persisted rbacoperatorv1alpha1.ArgoCDProjectRoleBindingStatus
+	projectRoleBinding.Status.DeepCopyInto(&persisted)
 
 	if projectRoleBinding.IsBeingDeleted() {
 		if err := r.handleFinalizer(ctx, &projectRoleBinding); err != nil {
 			projectRoleBinding.SetConditions(rbacoperatorv1alpha1.Deleting())
-			if err := r.Status().Update(ctx, &projectRoleBinding); err != nil {
+			if err := r.updateStatus(ctx, &projectRoleBinding, &persisted); err != nil {
 				r.Log.Error(err, "Failed to update ArgoCDProjectRoleBinding status during finalizer handling", "name", req.Name)
 			}
 			return ctrl.Result{}, fmt.Errorf("error when handling finalizer: %v", err)
@@ -79,7 +82,7 @@ func (r *ArgoCDProjectRoleBindingReconciler) Reconcile(ctx context.Context, req 
 	if !projectRoleBinding.HasFinalizer(rbacoperatorv1alpha1.ArgoCDProjectRoleBindingFinalizerName) {
 		if err := r.addFinalizer(ctx, &projectRoleBinding); err != nil {
 			projectRoleBinding.SetConditions(rbacoperatorv1alpha1.Deleting().WithMessage(err.Error()))
-			if err := r.Status().Update(ctx, &projectRoleBinding); err != nil {
+			if err := r.updateStatus(ctx, &projectRoleBinding, &persisted); err != nil {
 				r.Log.Error(err, "Failed to update ArgoCDProjectRoleBinding status after adding finalizer", "name", req.Name)
 			}
 			return ctrl.Result{}, fmt.Errorf("error when adding finalizer: %v", err)
@@ -97,13 +100,13 @@ func (r *ArgoCDProjectRoleBindingReconciler) Reconcile(ctx context.Context, req 
 		if errors.IsNotFound(err) {
 			r.Log.Info("ArgoCDProjectRole not found, skipping reconcile", "name", projectRoleName)
 			projectRoleBinding.SetConditions(rbacoperatorv1alpha1.ReconcileError(err))
-			if err := r.Status().Update(ctx, &projectRoleBinding); err != nil {
+			if err := r.updateStatus(ctx, &projectRoleBinding, &persisted); err != nil {
 				r.Log.Error(err, "Failed to update ArgoCDProjectRoleBinding status", "name", req.Name)
 			}
 			return ctrl.Result{RequeueAfter: time.Second}, nil
 		}
 		projectRoleBinding.SetConditions(rbacoperatorv1alpha1.ReconcileError(err))
-		if err := r.Status().Update(ctx, &projectRoleBinding); err != nil {
+		if err := r.updateStatus(ctx, &projectRoleBinding, &persisted); err != nil {
 			r.Log.Error(err, "Failed to update ArgoCDProjectRoleBinding status after project role not found", "name", req.Name)
 		}
 		return ctrl.Result{}, fmt.Errorf("error when getting ArgoCDProjectRole: %v", err)
@@ -120,12 +123,12 @@ func (r *ArgoCDProjectRoleBindingReconciler) Reconcile(ctx context.Context, req 
 		r.Log.Error(err, "Refusing to write unsafe policies, removing role from AppProjects", "name", req.Name, "role", projectRoleName)
 		projectRoleBinding.SetConditions(rbacoperatorv1alpha1.ReconcileError(err))
 		if cleanupErr := r.removeRoleFromAllAppProjects(&projectRoleBinding, projectRoleName); cleanupErr != nil {
-			if updateErr := r.Status().Update(ctx, &projectRoleBinding); updateErr != nil {
+			if updateErr := r.updateStatus(ctx, &projectRoleBinding, &persisted); updateErr != nil {
 				r.Log.Error(updateErr, "Failed to update ArgoCDProjectRoleBinding status", "name", req.Name)
 			}
 			return ctrl.Result{}, fmt.Errorf("error when removing role with invalid spec from AppProjects: %w", cleanupErr)
 		}
-		if updateErr := r.Status().Update(ctx, &projectRoleBinding); updateErr != nil {
+		if updateErr := r.updateStatus(ctx, &projectRoleBinding, &persisted); updateErr != nil {
 			r.Log.Error(updateErr, "Failed to update ArgoCDProjectRoleBinding status", "name", req.Name)
 		}
 		// ArgoCDProjectRole changes do not trigger a reconcile of the binding, so check again periodically.
@@ -154,7 +157,7 @@ func (r *ArgoCDProjectRoleBindingReconciler) Reconcile(ctx context.Context, req 
 			projectRoleBinding.Status.AppProjectsBound = removeStringFromSlice(projectRoleBinding.Status.AppProjectsBound, boundAppProject)
 		}
 	}
-	if err := r.Status().Update(ctx, &projectRoleBinding); err != nil {
+	if err := r.updateStatus(ctx, &projectRoleBinding, &persisted); err != nil {
 		r.Log.Error(err, "Failed to update ArgoCDProjectRoleBinding status after removing roles from AppProjects", "name", req.Name)
 	}
 
@@ -164,7 +167,7 @@ func (r *ArgoCDProjectRoleBindingReconciler) Reconcile(ctx context.Context, req 
 		appProject := newAppProject(appProjectRef, req.Namespace)
 		if !IsObjectFound(r.Client, appProject.Namespace, appProject.Name, appProject) {
 			projectRoleBinding.SetConditions(rbacoperatorv1alpha1.Pending(fmt.Errorf("AppProject %s not found", appProjectRef)))
-			if err := r.Status().Update(ctx, &projectRoleBinding); err != nil {
+			if err := r.updateStatus(ctx, &projectRoleBinding, &persisted); err != nil {
 				r.Log.Error(err, "Failed to update ArgoCDProjectRoleBinding status", "name", req.Name)
 			}
 			continue
@@ -176,7 +179,7 @@ func (r *ArgoCDProjectRoleBindingReconciler) Reconcile(ctx context.Context, req 
 				return ctrl.Result{RequeueAfter: time.Second}, nil
 			}
 			projectRoleBinding.SetConditions(rbacoperatorv1alpha1.ReconcileError(err))
-			if err := r.Status().Update(ctx, &projectRoleBinding); err != nil {
+			if err := r.updateStatus(ctx, &projectRoleBinding, &persisted); err != nil {
 				r.Log.Error(err, "Failed to update ArgoCDProjectRoleBinding status after patching AppProject", "name", req.Name)
 			}
 			return ctrl.Result{}, fmt.Errorf("error when patching AppProject: %v", err)
@@ -185,7 +188,7 @@ func (r *ArgoCDProjectRoleBindingReconciler) Reconcile(ctx context.Context, req 
 		if !isAppProjectInStatus(projectRoleBinding.Status.AppProjectsBound, appProjectRef) {
 			projectRoleBinding.Status.AppProjectsBound = append(projectRoleBinding.Status.AppProjectsBound, appProjectRef)
 			r.Log.Info("AppProject added to status", "appProject", appProjectRef)
-			if err := r.Status().Update(ctx, &projectRoleBinding); err != nil {
+			if err := r.updateStatus(ctx, &projectRoleBinding, &persisted); err != nil {
 				r.Log.Error(err, "Failed to update ArgoCDProjectRoleBinding status after patching AppProject", "name", req.Name)
 				return ctrl.Result{}, fmt.Errorf("error when updating status: %v", err)
 			}
@@ -194,11 +197,24 @@ func (r *ArgoCDProjectRoleBindingReconciler) Reconcile(ctx context.Context, req 
 	r.Log.Info("ArgoCDProjectRoleBinding reconciliation completed", "name", req.Name)
 
 	projectRoleBinding.SetConditions(rbacoperatorv1alpha1.ReconcileSuccess().WithObservedGeneration(projectRoleBinding.GetGeneration()))
-	if err := r.Status().Update(ctx, &projectRoleBinding); err != nil {
+	if err := r.updateStatus(ctx, &projectRoleBinding, &persisted); err != nil {
 		r.Log.Error(err, "Failed to update ArgoCDProjectRoleBinding status after reconciliation", "name", req.Name)
 	}
 
 	return ctrl.Result{RequeueAfter: time.Minute * 5}, nil
+}
+
+// updateStatus writes the binding's status only if it differs from persisted, the status last read
+// or written, so a reconcile that changes nothing, such as the periodic requeue, writes nothing.
+func (r *ArgoCDProjectRoleBindingReconciler) updateStatus(ctx context.Context, prb *rbacoperatorv1alpha1.ArgoCDProjectRoleBinding, persisted *rbacoperatorv1alpha1.ArgoCDProjectRoleBindingStatus) error {
+	if equality.Semantic.DeepEqual(*persisted, prb.Status) {
+		return nil
+	}
+	if err := r.Status().Update(ctx, prb); err != nil {
+		return err
+	}
+	prb.Status.DeepCopyInto(persisted)
+	return nil
 }
 
 func validateProjectRoleAndBinding(pr *rbacoperatorv1alpha1.ArgoCDProjectRole, prb *rbacoperatorv1alpha1.ArgoCDProjectRoleBinding) error {
