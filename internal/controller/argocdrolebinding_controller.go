@@ -137,7 +137,7 @@ func (r *ArgoCDRoleBindingReconciler) Reconcile(ctx context.Context, req ctrl.Re
 		})
 
 		if err != nil {
-			role.SetConditions(rbacoperatorv1alpha1.ReconcileError(err))
+			rb.SetConditions(rbacoperatorv1alpha1.ReconcileError(err))
 			if updateErr := r.Client.Status().Update(ctx, &rb); updateErr != nil {
 				r.Log.Error(updateErr, "Failed to update ArgoCDRoleBinding status", "name", req.Name)
 			}
@@ -178,7 +178,7 @@ func (r *ArgoCDRoleBindingReconciler) Reconcile(ctx context.Context, req ctrl.Re
 	})
 
 	if err != nil {
-		role.SetConditions(rbacoperatorv1alpha1.ReconcileError(err))
+		rb.SetConditions(rbacoperatorv1alpha1.ReconcileError(err))
 		if updateErr := r.Client.Status().Update(ctx, &rb); updateErr != nil {
 			r.Log.Error(updateErr, "Failed to update ArgoCDRoleBinding status", "name", req.Name)
 		}

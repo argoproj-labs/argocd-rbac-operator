@@ -35,6 +35,8 @@ type GlobalSubject struct {
 	// Kind of the subject (sso, local or role).
 	Kind string `json:"kind"`
 	// Name of the subject. If Kind is "role", it shouldn't start with "role:"
+	// Must not contain commas, double quotes or control characters (including line breaks).
+	// +kubebuilder:validation:Pattern=`^[^,"\x00-\x1F\x7F-\x9F]*$`
 	Name string `json:"name"`
 }
 

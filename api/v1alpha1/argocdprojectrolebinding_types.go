@@ -33,8 +33,12 @@ type ArgoCDProjectRoleBindingSpec struct {
 // AppProjectSubject defines the subject being bound to ArgoCDProjectRole.
 type AppProjectSubject struct {
 	// Reference to the AppProject the ArgoCDRole is bound to.
+	// Must not contain commas, double quotes or control characters (including line breaks).
+	// +kubebuilder:validation:Pattern=`^[^,"\x00-\x1F\x7F-\x9F]*$`
 	AppProjectRef string `json:"appProjectRef"`
 	// List of groups the role will be granted to.
+	// Must not contain commas, double quotes or control characters (including line breaks).
+	// +kubebuilder:validation:items:Pattern=`^[^,"\x00-\x1F\x7F-\x9F]*$`
 	Groups []string `json:"groups"`
 }
 

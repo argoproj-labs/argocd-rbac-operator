@@ -48,9 +48,11 @@ spec:
                   description: Rules define the desired set of permissions.
                   properties:
                     objects:
-                      description: List of resource's objects the permissions are
-                        granted for.
+                      description: |-
+                        List of resource's objects the permissions are granted for.
+                        Must not contain commas, double quotes or control characters (including line breaks).
                       items:
+                        pattern: ^[^,"\x00-\x1F\x7F-\x9F]*$
                         type: string
                       type: array
                     resource:
@@ -65,9 +67,11 @@ spec:
                       - projects
                       type: string
                     verbs:
-                      description: Verbs define the operations that are being performed
-                        on the resource.
+                      description: |-
+                        Verbs define the operations that are being performed on the resource.
+                        Must not contain commas, double quotes or control characters (including line breaks).
                       items:
+                        pattern: ^[^,"\x00-\x1F\x7F-\x9F]*$
                         type: string
                       type: array
                   required:

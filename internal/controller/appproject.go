@@ -12,7 +12,15 @@ import (
 	rbacoperatorv1alpha1 "github.com/argoproj-labs/argocd-rbac-operator/api/v1alpha1"
 )
 
-func buildCasbinPolicyStrings(pr *rbacoperatorv1alpha1.ArgoCDProjectRole, appProject *argocdv1alpha.AppProject) []string {
+// buildCasbinPolicyStrings builds the policy lines of the given project role for the given AppProject.
+// All user supplied values are validated, as they are written verbatim into CSV policy lines.
+func buildCasbinPolicyStrings(pr *rbacoperatorv1alpha1.ArgoCDProjectRole, appProject *argocdv1alpha.AppProject) ([]string, error) {
+	if err := validateArgoCDProjectRole(pr); err != nil {
+		return nil, err
+	}
+	if err := validatePolicyField("AppProject name", appProject.Name); err != nil {
+		return nil, err
+	}
 	policies := []string{}
 	for _, rule := range pr.Spec.Rules {
 		resource := rule.Resource
@@ -23,7 +31,7 @@ func buildCasbinPolicyStrings(pr *rbacoperatorv1alpha1.ArgoCDProjectRole, appPro
 			}
 		}
 	}
-	return policies
+	return policies, nil
 }
 
 func newAppProject(name, namespace string) *argocdv1alpha.AppProject {
@@ -37,11 +45,18 @@ func newAppProject(name, namespace string) *argocdv1alpha.AppProject {
 
 func (r *ArgoCDProjectRoleBindingReconciler) patchAppProject(appProject *argocdv1alpha.AppProject, pr *rbacoperatorv1alpha1.ArgoCDProjectRole, groups *[]string) error {
 	changed := false
+	if err := validateGroups("groups", *groups); err != nil {
+		return err
+	}
+	policies, err := buildCasbinPolicyStrings(pr, appProject)
+	if err != nil {
+		return err
+	}
 	apProjectRole := &argocdv1alpha.ProjectRole{
 		Name:        pr.Name,
 		Description: pr.Spec.Description,
 		Groups:      *groups,
-		Policies:    buildCasbinPolicyStrings(pr, appProject),
+		Policies:    policies,
 	}
 
 	ogAppProject := appProject.DeepCopy()
